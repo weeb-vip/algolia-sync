@@ -21,6 +21,10 @@ type AlgoliaService[T any] interface {
 	// AllObjectIDs walks the whole index. Used by reconcile to find records
 	// whose source row is gone.
 	AllObjectIDs(ctx context.Context) (map[string]struct{}, error)
+	// AllRecords walks the whole index returning only the named attributes
+	// (objectID always included). Used by purge-junk to find records that are
+	// not anime at all.
+	AllRecords(ctx context.Context, attributes ...string) ([]map[string]any, error)
 	ApplySettings(ctx context.Context) error
 	ApplyWorkSettings(ctx context.Context) error
 	ReplaceLiveIndex(ctx context.Context, sourceIndex string) error
@@ -188,6 +192,30 @@ func (a *AlgoliaServiceImpl[T]) AllObjectIDs(ctx context.Context) (map[string]st
 		}
 	}
 	return ids, nil
+}
+
+// AllRecords pages through the entire index like AllObjectIDs, but returns the
+// requested attributes too, so a caller can judge what a record is rather than
+// only that it exists.
+func (a *AlgoliaServiceImpl[T]) AllRecords(ctx context.Context, attributes ...string) ([]map[string]any, error) {
+	retrieve := append([]string{"objectID"}, attributes...)
+	it, err := a.Index.BrowseObjects(opt.AttributesToRetrieve(retrieve...))
+	if err != nil {
+		return nil, err
+	}
+	records := make([]map[string]any, 0)
+	for {
+		rec := map[string]any{}
+		_, err := it.Next(&rec)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, rec)
+	}
+	return records, nil
 }
 
 // ApplySettings makes the index's behaviour explicit rather than inherited

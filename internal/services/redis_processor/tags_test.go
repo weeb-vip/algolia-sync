@@ -110,10 +110,11 @@ func (f *fakeIndex) UpdateTags(_ context.Context, u algolia.TagsUpdate) error {
 func (f *fakeIndex) Flush(context.Context) (search.GroupBatchRes, error) {
 	return search.GroupBatchRes{}, nil
 }
-func (f *fakeIndex) AllObjectIDs(context.Context) (map[string]struct{}, error) { return nil, nil }
-func (f *fakeIndex) ApplySettings(context.Context) error                       { return nil }
-func (f *fakeIndex) ApplyWorkSettings(context.Context) error                   { return nil }
-func (f *fakeIndex) ReplaceLiveIndex(context.Context, string) error            { return nil }
+func (f *fakeIndex) AllObjectIDs(context.Context) (map[string]struct{}, error)       { return nil, nil }
+func (f *fakeIndex) AllRecords(context.Context, ...string) ([]map[string]any, error) { return nil, nil }
+func (f *fakeIndex) ApplySettings(context.Context) error                             { return nil }
+func (f *fakeIndex) ApplyWorkSettings(context.Context) error                         { return nil }
+func (f *fakeIndex) ReplaceLiveIndex(context.Context, string) error                  { return nil }
 
 func shipCtx() context.Context { return logger.WithCtx(context.Background(), logger.Get()) }
 
