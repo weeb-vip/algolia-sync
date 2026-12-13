@@ -14,6 +14,9 @@ import (
 type AlgoliaService[T any] interface {
 	AddToIndex(ctx context.Context, object T) (res search.GroupBatchRes, err error)
 	DeleteFromIndex(ctx context.Context, objectID string) error
+	// UpdateTags replaces one record's tags and tag_slugs and nothing else.
+	// It never creates a record: see TagsUpdate.
+	UpdateTags(ctx context.Context, update TagsUpdate) error
 	Flush(ctx context.Context) (res search.GroupBatchRes, err error)
 	// AllObjectIDs walks the whole index. Used by reconcile to find records
 	// whose source row is gone.
@@ -31,6 +34,36 @@ type AlgoliaServiceImpl[T any] struct {
 	IndexName   string
 	AddBatch    []T
 	DeleteBatch []string
+	TagsBatch   []TagsUpdate
+}
+
+// TagsUpdate is a partial update of a record's tags.
+//
+// Sent with createIfNotExists=false. The message behind it carries only an id
+// and the tags, so a record created from it would be an anime with no title,
+// slug or image -- a search hit that renders as a blank card and links
+// nowhere. A title not indexed yet loses nothing by being skipped: anime-sync
+// reads its tags when it publishes the full document, which is after any tag
+// change that was skipped here.
+//
+// Both lists marshal as [] rather than null when empty, so clearing a title's
+// last tag leaves the attribute an empty list -- the type it has everywhere
+// else, and what the frontend's tags.slice() expects -- rather than null.
+type TagsUpdate struct {
+	ObjectID string   `json:"objectID"`
+	Tags     []string `json:"tags"`
+	TagSlugs []string `json:"tag_slugs"`
+}
+
+// NewTagsUpdate builds a TagsUpdate with non-nil lists.
+func NewTagsUpdate(objectID string, tags, slugs []string) TagsUpdate {
+	if tags == nil {
+		tags = []string{}
+	}
+	if slugs == nil {
+		slugs = []string{}
+	}
+	return TagsUpdate{ObjectID: objectID, Tags: tags, TagSlugs: slugs}
 }
 
 func AutoFlush[T any](ctx context.Context, service AlgoliaService[T]) {
@@ -49,6 +82,7 @@ func NewAlgoliaService[T any](ctx context.Context, algoliaCfg config.AlgoliaConf
 		IndexName:     algoliaCfg.Index,
 		AddBatch:      make([]T, 0),
 		DeleteBatch:   make([]string, 0),
+		TagsBatch:     make([]TagsUpdate, 0),
 	}
 	timeout := time.Duration(algoliaCfg.FlushTimeout) * time.Second
 	// start autoflush which runs ever 5 minutes
@@ -70,6 +104,7 @@ func NewAlgoliaServiceWithoutTimer[T any](ctx context.Context, algoliaCfg config
 		IndexName:     algoliaCfg.Index,
 		AddBatch:      make([]T, 0),
 		DeleteBatch:   make([]string, 0),
+		TagsBatch:     make([]TagsUpdate, 0),
 	}
 	// No timer-based auto flush for cron job usage
 	return service
@@ -104,6 +139,28 @@ func (a *AlgoliaServiceImpl[T]) DeleteFromIndex(ctx context.Context, objectID st
 		}
 		a.DeleteBatch = make([]string, 0)
 	}
+	return nil
+}
+
+// UpdateTags queues a partial tags update, batched like adds and deletes: a
+// re-push after switching tag sources touches every record in the index.
+func (a *AlgoliaServiceImpl[T]) UpdateTags(ctx context.Context, update TagsUpdate) error {
+	log := logger.FromCtx(ctx)
+	a.TagsBatch = append(a.TagsBatch, update)
+	if len(a.TagsBatch) >= 1000 {
+		log.Info("updating tags in algolia", zap.Int("batchSize", len(a.TagsBatch)))
+		if err := a.flushTags(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *AlgoliaServiceImpl[T]) flushTags() error {
+	if _, err := a.Index.PartialUpdateObjects(a.TagsBatch, opt.CreateIfNotExists(false)); err != nil {
+		return err
+	}
+	a.TagsBatch = make([]TagsUpdate, 0)
 	return nil
 }
 
@@ -163,6 +220,10 @@ func (a *AlgoliaServiceImpl[T]) ApplySettings(ctx context.Context) error {
 			// is what the reconcile and any id-based lookup need.
 			"filterOnly(id)",
 			"filterOnly(slug)",
+			// The stable way to filter by tag: a slug survives the tag being
+			// renamed, a display name does not. Filter-only because the
+			// facet a reader sees is the names in tags.
+			"filterOnly(tag_slugs)",
 		),
 		// Ties on text relevance fall back to how well known the anime is.
 		// rank_sort is MyAnimeList's position where lower is better, with
@@ -182,7 +243,7 @@ func (a *AlgoliaServiceImpl[T]) ApplySettings(ctx context.Context) error {
 // configured, not computed: each one's attributes are a decision about how that
 // search should behave, and writing them out is what makes those decisions
 // reviewable. Calling the anime version against the works index would set
-// searchable attributes -- studios, tags -- that no work has.
+// searchable attributes -- studios -- that no work has.
 //
 // The differences from the anime settings are the fields themselves. Authors
 // are searchable because people look a manga up by its author far more often
@@ -191,6 +252,13 @@ func (a *AlgoliaServiceImpl[T]) ApplySettings(ctx context.Context) error {
 // Synopsis stays out of searchableAttributes for the same reason it does on
 // anime -- matching body text makes every result look plausible and ranks them
 // by coincidence.
+//
+// Tags are here now that works carry them. Works used to have none -- the
+// scraper's genres column is anime-only -- so declaring the attribute would
+// have been a facet nothing populated. The normalised tags from media_tag
+// cover works as well, so they are searchable and faceted the same way as on
+// the anime index: after the titles and authors, because a tag hit is weaker
+// evidence than a name hit.
 func (a *AlgoliaServiceImpl[T]) ApplyWorkSettings(ctx context.Context) error {
 	log := logger.FromCtx(ctx)
 	log.Info("applying work index settings", zap.String("index", a.IndexName))
@@ -199,9 +267,11 @@ func (a *AlgoliaServiceImpl[T]) ApplyWorkSettings(ctx context.Context) error {
 		SearchableAttributes: opt.SearchableAttributes(
 			"title_en,title_jp,title_synonyms",
 			"authors",
+			"tags",
 		),
 		AttributesForFaceting: opt.AttributesForFaceting(
 			"searchable(authors)",
+			"searchable(tags)",
 			"searchable(serialization)",
 			"type",
 			"status",
@@ -211,6 +281,7 @@ func (a *AlgoliaServiceImpl[T]) ApplyWorkSettings(ctx context.Context) error {
 			// is what an id or slug lookup needs.
 			"filterOnly(id)",
 			"filterOnly(slug)",
+			"filterOnly(tag_slugs)",
 		),
 		// Ties on text relevance fall back to how well known the work is.
 		// rank_sort carries a sentinel for unranked entries so they sort last;
@@ -259,6 +330,12 @@ func (a *AlgoliaServiceImpl[T]) Flush(ctx context.Context) (res search.GroupBatc
 			return res, err
 		}
 		a.DeleteBatch = make([]string, 0)
+	}
+	if len(a.TagsBatch) > 0 {
+		log.With(zap.Int("batchSize", len(a.TagsBatch))).Info("Flushing algolia tag updates...")
+		if err := a.flushTags(); err != nil {
+			return res, err
+		}
 	}
 	return res, err
 }

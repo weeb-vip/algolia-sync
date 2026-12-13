@@ -6,6 +6,8 @@ const (
 	CreateAction Action = "create"
 	UpdateAction Action = "update"
 	DeleteAction Action = "delete"
+	// TagsAction replaces only the record's tags. See redis_processor.TagsAction.
+	TagsAction Action = "tags"
 )
 
 type Schema struct {
@@ -39,6 +41,13 @@ type Schema struct {
 	Ranking       *int    `json:"ranking"`
 	ObjectId      *string `json:"objectID"`
 	DateRank      *int64  `json:"date_rank"`
+	// The normalised tags, when anime-sync takes them from media_tag rather
+	// than genres. Pointers so "absent" (index genres, as before) and "present
+	// but empty" (the title has no tags) stay distinct; omitempty so a record
+	// without them is queued exactly as it always was. Mirrored in
+	// redis_processor.Schema -- a field missing there is dropped in transit.
+	Tags     *[]string `json:"tags,omitempty"`
+	TagSlugs *[]string `json:"tag_slugs,omitempty"`
 }
 
 type Payload struct {

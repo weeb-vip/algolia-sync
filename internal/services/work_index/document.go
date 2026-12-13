@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"github.com/weeb-vip/algolia-sync/internal/services/algolia"
 )
 
 // WorkDocument is a work as Algolia stores it.
@@ -42,7 +44,12 @@ type WorkDocument struct {
 	Volumes  *int `json:"volumes,omitempty"`
 	Chapters *int `json:"chapters,omitempty"`
 
-	Authors       []string `json:"authors,omitempty"`
+	Authors []string `json:"authors,omitempty"`
+	// Tags and TagSlugs as on the anime index: display names to facet and
+	// filter on, and slugs that survive a rename. Only ever from media_tag;
+	// the scraper has no genres column for works.
+	Tags          []string `json:"tags,omitempty"`
+	TagSlugs      []string `json:"tag_slugs,omitempty"`
 	Serialization *string  `json:"serialization,omitempty"`
 	Demographic   *string  `json:"demographic,omitempty"`
 
@@ -82,6 +89,8 @@ func (s *Schema) ToDocument() WorkDocument {
 		Volumes:       s.Volumes,
 		Chapters:      s.Chapters,
 		Authors:       jsonList(s.Authors),
+		Tags:          cleanList(s.Tags),
+		TagSlugs:      cleanList(s.TagSlugs),
 		Serialization: s.Serialization,
 		Demographic:   s.Demographic,
 		Score:         s.Score,
@@ -103,6 +112,37 @@ func (s *Schema) ToDocument() WorkDocument {
 	}
 
 	return doc
+}
+
+// ToTagsUpdate is the partial update for a TagsAction.
+func (s *Schema) ToTagsUpdate() algolia.TagsUpdate {
+	return algolia.NewTagsUpdate(s.Id, cleanList(s.Tags), cleanList(s.TagSlugs))
+}
+
+// WithTags is this work with the tags from a later TagsAction folded in, so a
+// queued document and a tag change after it ship as one write.
+func (s Schema) WithTags(tags Schema) Schema {
+	s.Tags = tags.Tags
+	s.TagSlugs = tags.TagSlugs
+	return s
+}
+
+// cleanList trims a tag list and drops blanks. Nil for nothing left, so the
+// attribute is omitted rather than indexed as an empty list.
+func cleanList(in *[]string) []string {
+	if in == nil {
+		return nil
+	}
+	out := make([]string, 0, len(*in))
+	for _, v := range *in {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // jsonList decodes the JSON-in-a-text-column the scraper writes for authors and

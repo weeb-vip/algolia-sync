@@ -45,42 +45,10 @@ and then clears the Redis queue. It's designed to be run as a cron job.`,
 
 		log.Info("Processing queued items", zap.Int("count", len(queuedItems)))
 
-		// Process each item
-		successCount := 0
-		failCount := 0
-
-		for _, item := range queuedItems {
-			switch item.Action {
-			case redis_processor.CreateAction, redis_processor.UpdateAction:
-				doc := item.Data.ToDocument()
-				_, err := algoliaService.AddToIndex(ctx, doc)
-				if err != nil {
-					log.Error("Failed to add item to Algolia",
-						zap.Error(err),
-						zap.String("action", string(item.Action)),
-						zap.String("objectId", doc.ObjectID))
-					failCount++
-					continue
-				}
-				successCount++
-			case redis_processor.DeleteAction:
-				// Previously a TODO that logged a warning and moved on, which is
-				// why the index accumulated ~2,860 records whose anime no longer
-				// exists -- every one of them a search result leading to a 404.
-				if err := algoliaService.DeleteFromIndex(ctx, item.Data.Id); err != nil {
-					log.Error("Failed to delete item from Algolia",
-						zap.Error(err), zap.String("objectId", item.Data.Id))
-					failCount++
-					continue
-				}
-				successCount++
-			default:
-				log.Warn("Unknown action type",
-					zap.String("action", string(item.Action)),
-					zap.String("objectId", item.Data.Id))
-				failCount++
-			}
-		}
+		// One operation per anime, in the order they were queued: a tags
+		// update lands on the document before it, not under it.
+		result := redis_processor.Ship(ctx, algoliaService, queuedItems)
+		successCount, failCount := result.Succeeded, result.Failed
 
 		// Flush any remaining data to Algolia
 		_, err = algoliaService.Flush(ctx)
@@ -92,7 +60,8 @@ and then clears the Redis queue. It's designed to be run as a cron job.`,
 		log.Info("Sync processing completed",
 			zap.Int("successful", successCount),
 			zap.Int("failed", failCount),
-			zap.Int("total", len(queuedItems)))
+			zap.Int("operations", result.Total),
+			zap.Int("queued", len(queuedItems)))
 
 		// Clear Redis data only if sync was successful
 		if failCount == 0 {

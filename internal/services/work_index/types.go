@@ -16,6 +16,11 @@ const (
 	CreateAction Action = "create"
 	UpdateAction Action = "update"
 	DeleteAction Action = "delete"
+	// TagsAction replaces only the work's tags and tag_slugs. anime-sync sends
+	// it when the work's normalised tags change or a tag on it is renamed; the
+	// message carries the id and the tags and nothing else. See
+	// algolia.TagsUpdate for why it never creates a record.
+	TagsAction Action = "tags"
 )
 
 // Schema is a work row as anime-sync publishes it, which is the read store's
@@ -44,6 +49,11 @@ type Schema struct {
 	Members       *int     `json:"members"`
 	Favorites     *int     `json:"favorites"`
 	ObjectId      *string  `json:"objectID"`
+	// The normalised tags from media_tag, which anime-sync adds to the row
+	// once it takes tags from there. Pointers so a record without them (no
+	// tags indexed, as before) differs from one whose list is empty.
+	Tags     *[]string `json:"tags,omitempty"`
+	TagSlugs *[]string `json:"tag_slugs,omitempty"`
 }
 
 type Payload struct {
