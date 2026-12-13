@@ -86,9 +86,19 @@ The application uses a configuration file at `config/config.dev.json` and enviro
 5. Processing includes URL encoding for anime titles and ObjectID management
 
 ### Batch Sync to Algolia (Cron Job)
-1. `sync-redis-to-algolia` command reads all queued items from Redis
-2. Items are batch-processed and sent to Algolia search index
+1. `sync-redis-to-algolia` command reads all queued items from Redis, oldest first
+2. Items are folded to one operation per record (`pending.Collapse`) and sent to Algolia in batches
 3. On successful sync, Redis queue is cleared
 4. Failed items remain in queue for retry on next cron run
+
+### Tags
+Anime and work documents carry `tags` (display names) and `tag_slugs`. While
+anime-sync runs with `TAGS_SOURCE=genres`, anime tags come from the row's
+`genres` and works have none -- exactly as before. With `TAGS_SOURCE=media_tag`
+anime-sync adds the normalised `tags`/`tag_slugs` to each record it publishes,
+and also publishes `{"action":"tags","data":{"id","tags","tag_slugs"}}` on the
+same subject whenever a title's tags change or a tag on it is renamed. The sync
+jobs merge such an update into a queued document for the same record, or send
+it as a partial update (`createIfNotExists=false`) on its own.
 
 This architecture decouples message processing from Algolia sync, providing better reliability and allowing for batch optimizations.

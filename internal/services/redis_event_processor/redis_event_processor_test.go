@@ -2,6 +2,7 @@ package redis_event_processor
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/ThatCatDev/ep/v2/event"
@@ -247,5 +248,31 @@ func TestProcess_UpdateAction_SkipsDateProcessing(t *testing.T) {
 	// For update action, date processing is skipped, so DateRank should be nil
 	if storedItem.Data.DateRank != nil {
 		t.Errorf("Expected DateRank to be nil for update action, got %d", *storedItem.Data.DateRank)
+	}
+}
+
+// anime-sync's tags-only message: an id and the tags. It is queued as is, for
+// the sync job to send as a partial update.
+func TestProcessQueuesATagsUpdate(t *testing.T) {
+	mockRedis := &MockRedisService{}
+	processor := NewRedisProcessor[*kafka.Message](mockRedis)
+
+	var payload Payload
+	if err := json.Unmarshal([]byte(`{"action":"tags","data":{"id":"a","tags":["Isekai"],"tag_slugs":["isekai"]}}`), &payload); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := processor.Process(setupTestContext(), event.Event[*kafka.Message, Payload]{Payload: payload})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(mockRedis.StoredItems) != 1 {
+		t.Fatalf("stored %d items", len(mockRedis.StoredItems))
+	}
+	stored := mockRedis.StoredItems[0]
+	if stored.Action != TagsAction || stored.Data.Tags == nil || (*stored.Data.Tags)[0] != "Isekai" ||
+		stored.Data.TagSlugs == nil || (*stored.Data.TagSlugs)[0] != "isekai" {
+		t.Errorf("stored %+v", stored)
 	}
 }

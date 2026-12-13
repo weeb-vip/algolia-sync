@@ -48,42 +48,10 @@ var syncRedisToAlgoliaWorkCmd = &cobra.Command{
 
 		log.Info("Processing queued works", zap.Int("count", len(queuedItems)))
 
-		successCount := 0
-		failCount := 0
-
-		for _, item := range queuedItems {
-			switch item.Action {
-			case work_index.CreateAction, work_index.UpdateAction:
-				doc := item.Data.ToDocument()
-				if _, err := algoliaService.AddToIndex(ctx, doc); err != nil {
-					log.Error("Failed to add work to Algolia",
-						zap.Error(err),
-						zap.String("action", string(item.Action)),
-						zap.String("objectId", doc.ObjectID))
-					failCount++
-					continue
-				}
-				successCount++
-			case work_index.DeleteAction:
-				// Deletes are shipped, not skipped. These events are the only
-				// thing feeding the index and a deleted row emits no further
-				// ones, so anything left behind stays searchable forever with
-				// every hit landing on a 404 -- which is how ~2,860 merged-away
-				// anime lingered in the anime index.
-				if err := algoliaService.DeleteFromIndex(ctx, item.Data.Id); err != nil {
-					log.Error("Failed to delete work from Algolia",
-						zap.Error(err), zap.String("objectId", item.Data.Id))
-					failCount++
-					continue
-				}
-				successCount++
-			default:
-				log.Warn("Unknown action type",
-					zap.String("action", string(item.Action)),
-					zap.String("objectId", item.Data.Id))
-				failCount++
-			}
-		}
+		// One operation per work, in the order they were queued: a tags
+		// update lands on the document before it, not under it.
+		result := work_index.Ship(ctx, algoliaService, queuedItems)
+		successCount, failCount := result.Succeeded, result.Failed
 
 		if _, err := algoliaService.Flush(ctx); err != nil {
 			log.Error("Failed to flush works to Algolia", zap.Error(err))
@@ -93,7 +61,8 @@ var syncRedisToAlgoliaWorkCmd = &cobra.Command{
 		log.Info("Works sync processing completed",
 			zap.Int("successful", successCount),
 			zap.Int("failed", failCount),
-			zap.Int("total", len(queuedItems)))
+			zap.Int("operations", result.Total),
+			zap.Int("queued", len(queuedItems)))
 
 		// Only clear on a clean run. GetAllData claims the batch by renaming the
 		// key, so anything arriving meanwhile is already on a fresh key and is

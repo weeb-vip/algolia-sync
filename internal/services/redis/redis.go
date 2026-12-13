@@ -68,7 +68,8 @@ func (r *RedisServiceImpl[T]) StoreData(ctx context.Context, data T) error {
 	return nil
 }
 
-// GetAllData claims the queue by renaming it, then reads the claimed copy.
+// GetAllData claims the queue by renaming it, then reads the claimed copy,
+// oldest item first.
 //
 // It used to LRANGE the live key and let the caller DEL it afterwards, which
 // loses everything pushed in between: the consumer writes continuously, so any
@@ -107,8 +108,13 @@ func (r *RedisServiceImpl[T]) GetAllData(ctx context.Context) ([]T, error) {
 		return nil, err
 	}
 
+	// Oldest first. StoreData LPUSHes, so LRANGE returns the newest item at
+	// the head; replayed in that order the oldest write to a record landed
+	// last and won. Callers fold the batch per record (see pending.Collapse),
+	// which needs it the right way round.
 	var results []T
-	for _, item := range items {
+	for i := len(items) - 1; i >= 0; i-- {
+		item := items[i]
 		var data T
 		err := json.Unmarshal([]byte(item), &data)
 		if err != nil {

@@ -2,6 +2,8 @@ package redis_processor
 
 import (
 	"regexp"
+
+	"github.com/weeb-vip/algolia-sync/internal/services/algolia"
 	"strconv"
 	"strings"
 	"time"
@@ -42,8 +44,16 @@ type AnimeDocument struct {
 	EpisodeCount    *int `json:"episode_count,omitempty"`
 	DurationMinutes *int `json:"duration_minutes,omitempty"`
 
-	Tags    []string `json:"tags,omitempty"`
-	Studios []string `json:"studios,omitempty"`
+	// Tags are display names, which is what the frontend facets and filters
+	// on. Normalised tag names once anime-sync takes them from media_tag,
+	// MyAnimeList's genre names until then.
+	Tags []string `json:"tags,omitempty"`
+	// TagSlugs are the same tags by slug, which stays put when a tag is
+	// renamed or its display name has to be disambiguated. A link or saved
+	// filter built on these keeps working through a rename; one built on
+	// Tags does not. Only ever set from media_tag -- genres have no slugs.
+	TagSlugs []string `json:"tag_slugs,omitempty"`
+	Studios  []string `json:"studios,omitempty"`
 
 	// Rating as a number, so numeric filters and sorts work on it.
 	Rating  *float64 `json:"rating,omitempty"`
@@ -87,6 +97,13 @@ func (s *Schema) ToDocument() AnimeDocument {
 		TitleSynonyms: parseJSONStringArray(s.TitleSynonyms),
 		Tags:          cleanList(parseJSONStringArray(s.Genres)),
 		Studios:       cleanList(parseJSONStringArray(s.Studios)),
+	}
+
+	// Normalised tags win whenever the record carries them, even an empty
+	// list: that means the title has no tags, not that genres should be used.
+	if s.Tags != nil {
+		doc.Tags = cleanList(*s.Tags)
+		doc.TagSlugs = derefList(s.TagSlugs)
 	}
 
 	if t := parseTimestamp(s.StartDate); t != nil {
@@ -196,4 +213,31 @@ func cleanList(in []string) []string {
 		return nil
 	}
 	return out
+}
+
+// ToTagsUpdate is the partial update for a TagsAction: the objectID and the
+// two tag fields, nothing else.
+func (s *Schema) ToTagsUpdate() algolia.TagsUpdate {
+	return algolia.NewTagsUpdate(s.Id, derefList(s.Tags), derefList(s.TagSlugs))
+}
+
+// WithTags is this record with the tags from a later TagsAction folded in, so
+// a queued document and a tag change after it can be shipped as one write.
+func (s Schema) WithTags(tags Schema) Schema {
+	s.Tags = tags.Tags
+	s.TagSlugs = tags.TagSlugs
+	if s.Tags == nil {
+		// A tags record always carries a list; make sure the document does
+		// not fall back to genres if one ever arrives without.
+		empty := []string{}
+		s.Tags = &empty
+	}
+	return s
+}
+
+func derefList(v *[]string) []string {
+	if v == nil {
+		return nil
+	}
+	return cleanList(*v)
 }

@@ -15,8 +15,8 @@ import (
 //
 // Separate from apply-index-settings because the two indices hold different
 // records and the settings say so. Running the anime command against the works
-// index would declare studios and tags searchable, which no work has, and
-// would leave authors -- the field people actually search a manga by -- out.
+// index would declare studios searchable, which no work has, and would leave
+// authors -- the field people actually search a manga by -- out.
 //
 // ALGOLIA_INDEX selects which index this writes to, so the command has to be
 // run with the works index configured.

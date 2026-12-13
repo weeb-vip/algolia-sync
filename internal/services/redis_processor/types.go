@@ -8,6 +8,14 @@ const (
 	CreateAction Action = "create"
 	UpdateAction Action = "update"
 	DeleteAction Action = "delete"
+	// TagsAction replaces only the record's tags and tag_slugs, leaving the
+	// rest of the indexed document alone. anime-sync sends it when a title's
+	// normalised tags change (media_tag) or a tag on it is renamed, which is
+	// far more often than the anime row itself changes -- and the message
+	// carries only the id and the tags, so nothing else can be rebuilt from
+	// it. A record not in the index yet is left alone rather than created
+	// half-empty; it gets its tags with its first full document.
+	TagsAction Action = "tags"
 )
 
 // Schema is the input schema from Redis (with JSON string fields)
@@ -41,6 +49,12 @@ type Schema struct {
 	Ranking       *int    `json:"ranking"`
 	ObjectId      *string `json:"objectID"`
 	DateRank      *int64  `json:"date_rank"`
+	// The normalised tags (names and slugs), present when anime-sync takes
+	// them from media_tag. Absent, the document's tags come from Genres as
+	// they always have; present but empty, the title has no tags. Hence
+	// pointers rather than slices, which would lose that difference.
+	Tags     *[]string `json:"tags,omitempty"`
+	TagSlugs *[]string `json:"tag_slugs,omitempty"`
 }
 
 // AlgoliaSchema is the output schema for Algolia (with array fields for faceting)
