@@ -15,6 +15,7 @@ The application follows a layered architecture with Redis as an intermediate sto
   - `serve-algolia-sync`: Pulsar-based message consumption (stores in Redis)
   - `serve-algolia-sync-kafka`: Kafka-based message consumption (stores in Redis)
   - `sync-redis-to-algolia`: Cron job command that syncs Redis data to Algolia
+  - `purge-junk`: One-off cleanup; deletes anime-index records with no anime fields (dry run unless `--apply`)
 - **Eventing Layer**: Message queue handlers in `internal/eventing/`
 - **Services Layer**: Business logic in `internal/services/`:
   - `redis/`: Redis client wrapper for intermediate storage
@@ -46,6 +47,9 @@ go run ./cmd serve-algolia-sync-kafka
 
 # Cron job to sync Redis data to Algolia (run this as a scheduled job)
 go run ./cmd sync-redis-to-algolia
+
+# Find records with no title/slug/type (e.g. anime season rows); --apply deletes
+go run ./cmd purge-junk
 ```
 
 ### Generate Mocks
